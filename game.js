@@ -758,6 +758,11 @@ $('btn-next').addEventListener('click', () => { S.confetti = []; startLevel(S.le
 $('btn-share1').addEventListener('click', doShare);
 $('btn-share2').addEventListener('click', doShare);
 
+/* debug hook: exposes internals only with ?debug in the URL (used by the balance bot) */
+if (typeof location !== 'undefined' && location.search.indexOf('debug') >= 0) {
+  window.__G = { S, KILL_RATE, LANE_X, CENTER_X, CENTER_ZONE, PLAYER_Y, KILL_RANGE_TOP, opValue };
+}
+
 /* simulation hook (used by the balance bot in node; harmless in the browser) */
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = { S, genRow, genGatePair, opValue, opLabel, bossNumber, startLevel, update, KILL_RATE, LANE_X, CENTER_X, CENTER_ZONE, PLAYER_Y, KILL_RANGE_TOP };
