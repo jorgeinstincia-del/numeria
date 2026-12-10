@@ -12,6 +12,19 @@ for(let n=0;n<max;n++){
  const a=crowdShape(n,max,390,844),b=crowdShape(n+1,max,390,844);
  assert(a.rx<b.rx&&a.ry<b.ry&&a.icons<=b.icons);
 }
+// Unassisted movement: the enemy travels down, slower than the side gates,
+// reaches the formation and loses units over the visible clash, not before.
+startLevel(1,10);
+S.pointerX=LANE_X()[0];
+const initialY=S.center.y;
+for(let t=0;t<30;t++) update(1/60);
+assert(S.center.y>initialY&&S.center.y-initialY<S.speed*.5);
+let ticks=0;
+while(!S.center.clash&&ticks++<600)update(1/60);
+assert(S.center.clash);assert.equal(S.center.x,S.px);
+const before=S.center.n;const contactY=S.center.y;
+for(let t=0;t<23;t++)update(1/60);
+assert(S.center.n<before&&S.center.n>0);assert.equal(S.center.y,contactY);
 const wins={};
 for(const dims of [[320,568],[390,844],[430,932],[1024,768]]){
  [window.innerWidth,window.innerHeight]=dims;handlers.get('resize')();

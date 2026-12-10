@@ -1,5 +1,5 @@
 'use strict';
-/* NUMERIA v4: arcade math runner, shared crowd scale, persistent center army. */
+/* NUMERIA v5: approaching formations and on-contact battles. */
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -96,7 +96,7 @@ function gatePlan(level) {
     [small+3,big+2],[{k:'x',n:2},bonus+12]];
   return plans.map((pair,i)=>{const ops=pair.map(n=>typeof n==='number'?{k:'+',n}:n);return {type:'gate',ops:(i+level)%2?ops.reverse():ops}});
 }
-function bossNumber(level) { return 105+Math.min(30,level-1)*8; }
+function bossNumber(level) { return 82+Math.min(30,level-1)*5; }
 function showWeapon(){ $('wpn').textContent=WEAPONS[S.weapon].name; }
 function startLevel(level,army) {
   S.level=level;S.army=army;S.weapon=0;S.plan=gatePlan(level);S.rowsTotal=S.plan.length;
@@ -104,7 +104,7 @@ function startLevel(level,army) {
   S.mode='playing';S.px=W/2;S.pointerX=null;S.dragging=false;S.keys={left:false,right:false};
   S.banner={t:0,txt:'NIVEL '+level};S.shots=[];S.shootT=0;S.scroll=0;S.floats=[];S.particles=[];S.confetti=[];S.flash=0;S.shake=0;S.clash=null;
   const enemies=18+Math.min(level-1,30);
-  S.center={y:H*.22,n:enemies,stage:0,giant:0,maxHP:0,hit:0};
+  S.center={x:W/2,y:H*.19,n:enemies,stage:0,giant:0,maxHP:0,hit:0};
   S.boss=null; S.bossNum=bossNumber(level); spawnTimer=.18;
   $('lvl').textContent=level;showWeapon();$('bossn').textContent=enemies;
   hud.classList.remove('hidden');menu.classList.add('hidden');over.classList.add('hidden');win.classList.add('hidden');
@@ -264,15 +264,29 @@ function drawGiant(x,y,e){
   ctx.fillStyle='#ffad65';rr(-46,-49,92*(e.giant/e.maxHP),6,3);ctx.fill();
   ctx.fillStyle='#fff';ctx.font='800 13px '+FONT;ctx.textAlign='center';ctx.fillText('GIGANTE · '+e.giant+' PV',0,-54,94);ctx.restore();
 }
+function drawApproach(e,largest){
+  const f=crowdShape(e.n,largest),clash=e.clash||S.mode==='bossfight';
+  if(clash)return;
+  const x=e.x,y=e.y+enemyFront(e,f)+13;
+  for(let i=0;i<2;i++){
+    const p=((S.runT*1.75+i*.5)%1);
+    ctx.globalAlpha=.67*(1-p);ctx.strokeStyle='#bd4c50';ctx.lineWidth=3.5;ctx.lineCap='round';
+    const dy=y+p*20;
+    if(dy<PLAYER_Y()-10){ctx.beginPath();ctx.moveTo(x-8,dy);ctx.lineTo(x,dy+6);ctx.lineTo(x+8,dy);ctx.stroke();}
+  }
+  ctx.globalAlpha=1;ctx.lineCap='butt';
+}
+function giantOffset(f){return Math.max(66,f.ry+52);}
+function enemyFront(e,f){return e.giant>0?giantOffset(f)+Math.min(W/480,1.18)*21:f.ry+7;}
 function drawCenter(e,largest){
   if(!e)return;
-  const f=drawCrowd(CENTER_X(),e.y,e.n,RED,largest);
-  if(e.n>0)drawBadge(CENTER_X(),Math.max(96,e.y-f.ry-21),e.n,{bg:'#842f39',border:'#ffc5ae'});
-  if(e.giant>0)drawGiant(CENTER_X(),e.y+Math.max(66,f.ry+52),e);
+  const f=drawCrowd(e.x,e.y,e.n,RED,largest);
+  if(e.n>0)drawBadge(e.x,Math.max(96,e.y-f.ry-21),e.n,{bg:'#842f39',border:'#ffc5ae'});
+  if(e.giant>0)drawGiant(e.x,e.y+giantOffset(f),e);
 }
 function drawShot(sh){
-  const p=1-sh.t/sh.dur, x=sh.x+(CENTER_X()-sh.x)*p, y=sh.y+(sh.ty-sh.y)*p;
-  const dx=CENTER_X()-sh.x,dy=sh.ty-sh.y,m=Math.hypot(dx,dy)||1,q=sh.weapon===3?18:10;
+  const p=1-sh.t/sh.dur,dx=sh.target.x-sh.x,dy=sh.ty-sh.y,x=sh.x+dx*p,y=sh.y+dy*p;
+  const m=Math.hypot(dx,dy)||1,q=sh.weapon===3?18:10;
   ctx.strokeStyle=WEAPONS[sh.weapon].color;ctx.lineWidth=sh.weapon===3?5:2.6;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x-dx*q/m,y-dy*q/m);ctx.lineTo(x,y);ctx.stroke();
 }
 
@@ -283,7 +297,7 @@ function drawProgress() {
   ctx.fillStyle = 'rgba(10,25,45,.35)'; rr(x, y, w, 12, 6); ctx.fill();
   ctx.fillStyle = '#ffd166'; rr(x + 2, y + 2, Math.max(8, (w - 4) * p), 8, 4); ctx.fill();
   ctx.font = '16px ' + FONT; ctx.textAlign = 'left';
-  ctx.fillText('👑', x + w + 6, y + 12);
+  ctx.fillText('◆', x + w + 6, y + 12);
 }
 
 function drawBanner() {
@@ -295,13 +309,13 @@ function drawBanner() {
   ctx.globalAlpha = inT * (1 - outT);
   ctx.translate(W / 2, H * 0.38);
   ctx.scale(scale, scale);
-  ctx.font = "900 64px " + FONT; ctx.textAlign = 'center';
+  ctx.font = `900 ${Math.min(64,W*.115)}px ` + FONT; ctx.textAlign = 'center';
   ctx.lineWidth = 10; ctx.strokeStyle = '#1e3a5f';
-  ctx.strokeText(S.banner.txt, 0, 0);
+  ctx.strokeText(S.banner.txt, 0, 0, W*.9);
   const g = ctx.createLinearGradient(0, -40, 0, 20);
   g.addColorStop(0, '#fff6b7'); g.addColorStop(1, '#ffa751');
   ctx.fillStyle = g;
-  ctx.fillText(S.banner.txt, 0, 0);
+  ctx.fillText(S.banner.txt, 0, 0, W*.9);
   ctx.restore();
 }
 
@@ -323,9 +337,9 @@ function centerFight(dt,e,fromCenter){
   e.hit=Math.max(0,(e.hit||0)-dt);
   S.shootT-=dt;
   const w=WEAPONS[S.weapon],playerY=PLAYER_Y();
-  if((e.n>0||e.giant>0)&&e.y<=playerY&&S.shootT<=0){
+  if((e.n>0||e.giant>0)&&e.y>=H*.39&&e.y<=playerY&&S.shootT<=0){
     const giant=e.giant>0;
-    S.shots.push({x:S.px,y:playerY-17,ty:giant?Math.min(playerY-19,e.y+Math.max(66,crowdShape(e.n,Math.max(S.army,e.n)).ry+52)):e.y,t:.15,dur:.15,weapon:S.weapon,target:e,giant,power:fromCenter?w.power:Math.max(1,Math.ceil(w.power*.55))});
+    S.shots.push({x:S.px,y:playerY-17,ty:giant?Math.min(playerY-19,e.y+giantOffset(crowdShape(e.n,Math.max(S.army,e.n)))):e.y,t:.15,dur:.15,weapon:S.weapon,target:e,giant,power:fromCenter?w.power:Math.max(1,Math.ceil(w.power*.55))});
     S.shootT=w.interval*(fromCenter?.82:1.24);
     if(S.weapon!==2||Math.random()<.33)sfx.shoot();
   }
@@ -344,7 +358,32 @@ function centerFight(dt,e,fromCenter){
 function nextWave(e){
   const stage=e.stage+1;
   const hp=stage===1||stage%3===0?24+Math.min(S.level-1,35):0;
-  return {stage,y:H*.22,n:18+Math.min(S.level-1,30)+stage*5,giant:hp,maxHP:hp,hit:0};
+  return {stage,x:W/2,y:H*.19,n:18+Math.min(S.level-1,30)+stage*5,giant:hp,maxHP:hp,hit:0};
+}
+function advanceEnemy(dt,e){
+  const speed=Math.min(S.speed*.40,H*(e.stage===0?.108:.145));
+  e.y+=speed*dt;
+  // Gates stay straight; the center column turns toward the player for contact.
+  if(e.y>=H*.43)e.x+=Math.max(-speed*1.45*dt,Math.min(speed*1.45*dt,S.px-e.x));
+  const largest=Math.max(1,e.n,S.army),f=crowdShape(e.n,largest),own=crowdShape(S.army,largest);
+  const edge=PLAYER_Y()-own.ry-4;
+  if(e.y+enemyFront(e,f)<edge)return false;
+  e.y=edge-enemyFront(e,f);e.x=S.px;
+  return true;
+}
+function startContact(e,loss){
+  S.shots=[];
+  e.clash={t:0,loss,a0:S.army,n0:e.n,hp0:e.giant};
+  burst(e.x,PLAYER_Y()-35,'#ff9c75',18);
+  S.shake=9;sfx.hit();floatText('¡CHOQUE!',W/2,PLAYER_Y()-126,'#8b3035',true);
+}
+function resolveContact(dt,e){
+  const c=e.clash;c.t+=dt;
+  const p=Math.min(1,c.t/.78);
+  const hit=Math.floor(c.loss*p);S.army=Math.max(0,S.army-hit+(c.applied||0));c.applied=hit;e.n=Math.ceil((1-p)*c.n0);e.giant=Math.ceil((1-p)*c.hp0);
+  if(p<1)return false;
+  if(c.loss)floatText('-'+c.loss,S.px,PLAYER_Y()-84,'#a82b43',false);
+  return true;
 }
 function update(dt){
   S.runT+=dt;S.bgT+=dt;
@@ -355,6 +394,9 @@ function update(dt){
   if(S.keys.right){S.px+=520*dt;S.pointerX=null;}
   if(S.pointerX!=null)S.px+=(clampX(S.pointerX)-S.px)*Math.min(1,dt*17);
   S.px=clampX(S.px);
+  const current=S.mode==='playing'?S.center:S.boss;
+  if(current?.clash)current.x=S.px;
+  if(S.mode==='bossfight'&&current.n)S.px=current.x;
   const py=PLAYER_Y(),center=Math.abs(S.px-W/2)<=CENTER_ZONE();
   if(S.mode==='playing'){
     spawnTimer-=dt;
@@ -371,29 +413,30 @@ function update(dt){
       }
     }
     S.rows=S.rows.filter(r=>!r.resolved);
-    const e=S.center;
-    e.y+=Math.min(S.speed*.25,H*.115)*dt;
-    centerFight(dt,e,center);
-    if(!e.n&&!e.giant){
-      S.center=nextWave(e);
-    }else if(e.y>=py-21){
-      const loss=e.n+Math.ceil(e.giant/2);S.army=Math.max(0,S.army-loss);
-      if(!S.army){sfx.lose();return gameOver('El ejército central alcanzó a tu equipo.');}
-      if(loss){sfx.hit();floatText('-'+loss,S.px,py-88,'#a82b43',false);}
-      S.center=nextWave(e);
+    const e=S.center;let cleared=false;
+    if(e.clash){
+      if(resolveContact(dt,e)){
+        if(!S.army){sfx.lose();return gameOver('El ejército enemigo llegó hasta tu equipo.');}
+        cleared=true;
+      }
+    }else{
+      centerFight(dt,e,center);
+      if(!e.n&&!e.giant) cleared=true;
+      else if(advanceEnemy(dt,e))startContact(e,Math.ceil(e.n*.55)+Math.ceil(e.giant/4));
     }
+    if(cleared&&S.passed<S.rowsTotal)S.center=nextWave(e);
     $('bossn').textContent=S.center.n;
-    if(S.passed>=S.rowsTotal){
+    if(cleared&&S.passed>=S.rowsTotal){
       S.mode='bosswalk';S.center=null;S.shots=[];
-      S.boss={y:H*.26,n:S.bossNum,n0:S.bossNum,giant:0};S.banner={t:0,txt:'EJÉRCITO FINAL'};
-      S.pointerX=W/2;
+      S.boss={x:W/2,y:H*.20,n:S.bossNum,giant:0};S.banner={t:0,txt:'EJÉRCITO FINAL'};
     }
   } else if(S.mode==='bosswalk'){
-    const b=S.boss;b.y+=Math.min(S.speed*.25,H*.19)*dt;
+    const b=S.boss;
     centerFight(dt,b,center);$('bossn').textContent=b.n;
-    if(b.y>=py-Math.max(97,Math.min(W*.175,H*.092,105)*1.14+14)||!b.n){
+    if(!b.n||advanceEnemy(dt,b)){
       S.mode='bossfight';S.shots=[];
       S.clash={t:0,a0:S.army,b0:b.n,aShown:S.army,bShown:b.n,wins:S.army>b.n};
+      if(b.n){burst(b.x,py-38,'#ffae8d',22);S.shake=10;sfx.hit();floatText('¡CHOQUE FINAL!',W/2,py-138,'#8b3035',true);}
     }
   } else {
     const c=S.clash;c.t+=dt;
@@ -429,8 +472,9 @@ function render(dt) {
     const e=S.mode==='playing'?S.center:S.boss;
     const own=S.clash?S.clash.aShown:S.army,enemy=S.clash?S.clash.bShown:e.n;
     const largest=Math.max(1,own,enemy);
-    drawCenter({...e,n:enemy},largest);
     for(const row of S.rows)drawGate(row);
+    drawApproach({...e,n:enemy},largest);
+    drawCenter({...e,n:enemy},largest);
     for(const sh of S.shots)drawShot(sh);
     const px=S.px,y=PLAYER_Y(),f=drawCrowd(px,y,own,BLUE,largest);
     if(own){drawWeapon(px,y-13,S.weapon,1.35);drawBadge(px,Math.min(H-22,y+f.ry+25),own,{bg:'#09547b',border:'#b9f2ff',own:true});}
