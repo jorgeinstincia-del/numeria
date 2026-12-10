@@ -3,56 +3,58 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<title>Numeria · El juego del ejército de números</title>
-<meta name="description" content="Suma, multiplica y haz crecer tu ejército eligiendo la puerta correcta. Al final te espera el ejército central. ¿Llegarás con un número mayor? Gratis, sin registro.">
-<meta property="og:title" content="Numeria · El juego del ejército de números">
-<meta property="og:description" content="Elige la puerta correcta, multiplica tu ejército y aplasta al jefe final. ¿Hasta qué nivel llegas?">
+<meta name="description" content="Numeria: el juego del ejército matemático. Suma, multiplica, derrota oleadas y aplasta al jefe final.">
+<meta property="og:title" content="Numeria - El juego del ejército matemático">
+<meta property="og:description" content="Desliza el dedo, elige las mejores puertas y haz crecer tu ejército para derrotar al jefe de cada nivel.">
 <meta property="og:type" content="website">
-<meta property="og:url" content="https://numeria-bw5.pages.dev/">
-<meta name="twitter:card" content="summary">
-<meta name="theme-color" content="#101827">
-<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%8E%96%EF%B8%8F%3C/text%3E%3C/svg%3E">
+<title>Numeria - El juego del ejército matemático</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='46' fill='%234ecdc4'/%3E%3Ctext x='50' y='68' font-size='52' text-anchor='middle' fill='white' font-family='sans-serif' font-weight='bold'%3EN%3C/text%3E%3C/svg%3E">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;700;800&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <canvas id="game"></canvas>
 
 <div id="hud" class="hidden">
-  <div id="hud-level">Nivel <span id="lvl">1</span></div>
-  <div id="hud-boss">👑 <span id="bossn">150</span></div>
-  <div id="hud-best">Récord: <span id="best">1</span></div>
-</div>
-
-<div id="menu" class="overlay">
-  <h1>NUMERIA</h1>
-  <p class="tag">El juego del ejército de números</p>
-  <div class="how">
-    <p>👆 Desliza el dedo (o mueve el ratón): tu ejército sigue tu dedo</p>
-    <p>✖️➕ Cada puerta suma o multiplica tu ejército</p>
-    <p>⚔️ Los escuadrones rojos te restan soldados</p>
-    <p>👑 Al final te espera el ejército central: gana si tu número es mayor. Su número está arriba: ese es tu objetivo</p>
+  <div class="hud-group hud-left">
+    <div id="hud-level">Nivel <span id="lvl">1</span></div>
+    <div id="hud-weapon">⚔️ <span id="wpn">1</span></div>
   </div>
-  <button id="btn-start" class="big">JUGAR</button>
-  <p class="hint">Gratis · Sin registro · Sin anuncios</p>
+  <div class="hud-group hud-right">
+    <div id="hud-boss">👑 <span id="bossn">140</span></div>
+    <div id="hud-best">Mejor: <span id="best">1</span></div>
+  </div>
 </div>
 
-<div id="over" class="overlay hidden">
-  <h1 class="red">EJÉRCITO CAÍDO</h1>
-  <p id="over-reason" class="tag"></p>
-  <p class="score">Llegaste al nivel <b id="over-lvl">1</b> con <b id="over-army">0</b> soldados</p>
-  <button id="btn-retry" class="big">REINTENTAR</button>
-  <button id="btn-share1" class="ghost">📣 Reta a tus amigos</button>
+<div id="menu" class="panel">
+  <h1>NUMERIA</h1>
+  <p class="tagline">El juego del ejército matemático</p>
+  <ul class="howto">
+    <li>👆 Desliza el dedo: tu ejército sigue tu dedo</li>
+    <li>⚔️ El enemigo avanza por el centro: ponte en medio para combatirlo</li>
+    <li>➕✖️ Las puertas laterales suman, multiplican o mejoran tu arma</li>
+    <li>👑 Al final te espera el ejército central</li>
+  </ul>
+  <button id="btn-start" class="btn-big">JUGAR</button>
+  <button id="btn-reset" class="btn-ghost hidden">EMPEZAR DESDE EL NIVEL 1</button>
 </div>
 
-<div id="win" class="overlay hidden">
-  <h1 class="gold">¡JEFE APLASTADO!</h1>
-  <p class="score">Tu ejército de <b id="win-army">0</b> superó al de <b id="win-boss">0</b></p>
-  <p class="tag" id="win-next"></p>
-  <button id="btn-next" class="big">SIGUIENTE NIVEL</button>
-  <button id="btn-share2" class="ghost">📣 Presume de ejército</button>
+<div id="over" class="panel hidden">
+  <h1 class="over-title">DERROTA</h1>
+  <p id="over-reason"></p>
+  <p class="score-line">Llegaste al nivel <span id="over-lvl"></span> · Ejército: <span id="over-army"></span></p>
+  <button id="btn-retry" class="btn-big">REINTENTAR</button>
+  <button id="btn-share1" class="btn-ghost">📤 COMPARTIR</button>
+</div>
+
+<div id="win" class="panel hidden">
+  <h1 class="win-title">¡VICTORIA!</h1>
+  <p class="score-line">Tu ejército: <span id="win-army"></span> · Jefe: <span id="win-boss"></span></p>
+  <p id="win-next"></p>
+  <button id="btn-next" class="btn-big">SIGUIENTE NIVEL</button>
+  <button id="btn-share2" class="btn-ghost">📤 COMPARTIR</button>
 </div>
 
 <script src="game.js"></script>
