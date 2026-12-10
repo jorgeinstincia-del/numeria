@@ -1,7 +1,5 @@
 'use strict';
-/* NUMERIA v3 - math-runner battle game. Vanilla canvas, no dependencies.
-   v3: proportional crowds, always-winnable levels (bot-verified), progress
-   saving (retry same level), center enemy waves + weapon upgrades. */
+/* NUMERIA v4: arcade math runner, shared crowd scale, persistent center army. */
 
 const canvas = document.getElementById('game');
 const ctx = canvas.getContext('2d');
@@ -26,7 +24,6 @@ const CENTER_X = () => W * 0.5;
 const CENTER_ZONE = () => W * 0.13; // |px - center| below this = fighting the wave
 const PLAYER_Y = () => H * 0.78;
 const clampX = x => Math.max(ROAD_L() + 34, Math.min(ROAD_R() - 34, x));
-const KILL_RANGE_TOP = () => H * 0.18; // wave can be attacked from here down
 
 /* ---------- audio ---------- */
 let AC = null;
@@ -72,7 +69,12 @@ const S = {
 $('best').textContent = S.best;
 
 /* weapon: kills per second vs the center wave */
-const KILL_RATE = [0, 10, 24, 50, 100, 200];
+const WEAPONS = [
+  {name:'Bláster',short:'BLÁSTER',interval:.36,power:1,color:'#fff0a9'},
+  {name:'Rifle',short:'RIFLE',interval:.24,power:2,color:'#b6f5ff'},
+  {name:'Ametralladora',short:'AMETRALLADORA',interval:.10,power:2,color:'#fdfb72'},
+  {name:'Lanzamisiles',short:'LANZAMISILES',interval:.27,power:8,color:'#ffb330'}
+];
 
 /* ---------- scenery ---------- */
 const clouds = [], bushes = [];
@@ -83,106 +85,29 @@ for (let i = 0; i < 14; i++) bushes.push({ y: i / 14, side: i % 2, s: rand(0.7, 
 function rand(a, b) { return a + Math.random() * (b - a); }
 function ri(a, b) { return Math.round(rand(a, b)); }
 
-function opValue(op, army, weapon) {
-  switch (op.k) {
-    case '+': return army + op.n;
-    case '-': return Math.max(1, army - op.n);
-    case 'x': return army * op.n;
-    case '/': return Math.max(1, Math.floor(army / op.n));
-    case 'w': return army; // weapon up, army unchanged
-  }
+function opValue(op, army) { return op.k==='x'?army*op.n:op.k==='+'?army+op.n:army; }
+function opLabel(op) { return op.k==='w'?WEAPONS[op.n].short:(op.k==='x'?'×':'+')+op.n; }
+function gatePlan(level) {
+  const k=Math.min(level,30)-1;
+  const small=1+Math.floor(k/3), big=4+Math.floor(k/2), bonus=8+k;
+  const plans=[[small,big],[small+1,big+1],[{k:'w',n:1},big+2],[small,big+2],
+    [{k:'x',n:2},bonus],[{k:'w',n:2},bonus],[small+2,big+4],[bonus,big],
+    [{k:'w',n:3},bonus+3],[small+2,bonus+2],[{k:'x',n:2},bonus+8],[big+3,bonus+5],
+    [small+3,big+2],[{k:'x',n:2},bonus+12]];
+  return plans.map((pair,i)=>{const ops=pair.map(n=>typeof n==='number'?{k:'+',n}:n);return {type:'gate',ops:(i+level)%2?ops.reverse():ops}});
 }
-function opLabel(op) { return op.k === 'w' ? '⚔️+1' : (op.k === 'x' ? '×' : op.k === '/' ? '÷' : op.k) + op.n; }
-
-function genGatePair(army, level, weapon) {
-  // mostly small +1/+2/+3 steps; sometimes x2/x3 or a weapon upgrade
-  const pool = [
-    { k: '+', n: ri(2, 4 + level) },
-    { k: '+', n: ri(2, 4 + level) },
-    { k: '+', n: ri(3, 6 + level * 2) },
-    { k: '+', n: ri(5, 10 + level * 3) },
-    { k: 'x', n: 2 },
-    { k: '-', n: ri(3, 9 + level * 2) },
-    { k: '/', n: 2 }
-  ];
-  if (army >= 100) pool.push({ k: 'x', n: 3 });
-  if (weapon < 5) { pool.push({ k: 'w', n: 1 }); }
-  let a, b, tries = 0;
-  do {
-    a = pool[ri(0, pool.length - 1)];
-    b = pool[ri(0, pool.length - 1)];
-    tries++;
-  } while (tries < 30 && (a === b || opLabel(a) === opLabel(b) ||
-    (opValue(a, army, weapon) <= army && a.k !== 'w' && opValue(b, army, weapon) <= army && b.k !== 'w')));
-  // a weapon upgrade is guaranteed every few gate rows until maxed
-  if (weapon < 5 && S.rowsSinceWeapon >= 4 && a.k !== 'w' && b.k !== 'w') {
-    b = { k: 'w', n: 1 };
-  }
-  // a x2 is guaranteed every few gate rows so the growth floor always beats the boss
-  const hasMul = (a.k === 'x' && a.n >= 2) || (b.k === 'x' && b.n >= 2);
-  if (!hasMul && S.rowsSinceMul >= 5) {
-    b = { k: 'x', n: 2 };
-  }
-  if (a.k === 'w' || b.k === 'w') S.rowsSinceWeapon = 0; else S.rowsSinceWeapon++;
-  if ((a.k === 'x' && a.n >= 2) || (b.k === 'x' && b.n >= 2)) S.rowsSinceMul = 0; else S.rowsSinceMul++;
-  return [a, b];
-}
-
-function waveKillCapacity(weapon, speed) {
-  // what the current weapon can clear if you hold the center for the whole window
-  const winTime = (PLAYER_Y() - KILL_RANGE_TOP()) / speed;
-  return KILL_RATE[weapon] * winTime;
-}
-
-function genRow(army, level, idx, weapon, speed, rowsTotal) {
-  const r = Math.random();
-  const y = -80;
-  // final stretch: always a gate with a guaranteed multiplier option
-  if (idx >= rowsTotal - 2) {
-    const mul = army >= 30 ? [{ k: 'x', n: 3 }, { k: 'x', n: 2 }] : [{ k: 'x', n: 2 }, { k: '+', n: ri(5, 12 + level * 3) }];
-    return { type: 'gate', y, ops: Math.random() < 0.5 ? mul : [mul[1], mul[0]], resolved: false };
-  }
-  // center enemy wave (oleadas): starts after the first rows. Sized so that
-  // holding the center always clears it: skipping it is the real cost.
-  if (idx > 1 && r < 0.20) {
-    const cap = waveKillCapacity(weapon, speed);
-    const n = Math.max(2, Math.round(Math.min(cap * rand(0.45, 0.9), army * 0.35)) + level);
-    return { type: 'wave', y, n, n0: n, resolved: false };
-  }
-  // side enemy squads (uncommon now)
-  if (idx > 1 && r < 0.28) {
-    const weak = Math.min(Math.max(2, Math.round(army * rand(0.08, 0.22))), Math.max(1, army - 1));
-    const strong = Math.random() < 0.5
-      ? Math.round(army * rand(0.45, 0.8))
-      : Math.round(army * rand(1.1, 1.6));
-    return { type: 'enemy', y, nums: Math.random() < 0.5 ? [weak, strong] : [strong, weak], resolved: false };
-  }
-  return { type: 'gate', y, ops: genGatePair(army, level, weapon), resolved: false };
-}
-
-/* ---------- level setup ---------- */
-const BOSS_TABLE = [0, 150, 550, 530, 550, 560, 780, 800, 900, 1100, 5600, 7600, 13200, 19000, 43000, 43000, 75000];
-function bossNumber(level) {
-  if (level < BOSS_TABLE.length) return BOSS_TABLE[level];
-  return Math.round(BOSS_TABLE[BOSS_TABLE.length - 1] * Math.pow(1.5, level - BOSS_TABLE.length + 1));
-}
-
-function startLevel(level, army) {
-  S.level = level; S.army = army; S.weapon = 1;
-  S.rowsSinceWeapon = 0;
-  S.rowsSinceMul = 0;
-  S.rowsTotal = 16 + level * 2;
-  S.rowIndex = 0; S.rows = [];
-  S.speed = Math.min(175 + (level - 1) * 12, 300);
-  S.boss = null; S.clash = null; S.mode = 'playing';
-  S.px = W / 2; S.pointerX = null;
-  S.banner = { t: 0, txt: 'NIVEL ' + level };
-  $('lvl').textContent = level;
-  $('wpn').textContent = S.weapon;
-  hud.classList.remove('hidden');
-  menu.classList.add('hidden'); over.classList.add('hidden'); win.classList.add('hidden');
-  S.bossNum = bossNumber(level);
-  $('bossn').textContent = S.bossNum;
+function bossNumber(level) { return 105+Math.min(30,level-1)*8; }
+function showWeapon(){ $('wpn').textContent=WEAPONS[S.weapon].name; }
+function startLevel(level,army) {
+  S.level=level;S.army=army;S.weapon=0;S.plan=gatePlan(level);S.rowsTotal=S.plan.length;
+  S.rowIndex=0;S.passed=0;S.rows=[];S.speed=Math.min(248+(level-1)*4,305);
+  S.mode='playing';S.px=W/2;S.pointerX=null;S.dragging=false;S.keys={left:false,right:false};
+  S.banner={t:0,txt:'NIVEL '+level};S.shots=[];S.shootT=0;S.scroll=0;S.floats=[];S.particles=[];S.confetti=[];S.flash=0;S.shake=0;S.clash=null;
+  const enemies=18+Math.min(level-1,30);
+  S.center={y:H*.22,n:enemies,stage:0,giant:0,maxHP:0,hit:0};
+  S.boss=null; S.bossNum=bossNumber(level); spawnTimer=.18;
+  $('lvl').textContent=level;showWeapon();$('bossn').textContent=enemies;
+  hud.classList.remove('hidden');menu.classList.add('hidden');over.classList.add('hidden');win.classList.add('hidden');
 }
 
 /* ---------- effects ---------- */
@@ -256,32 +181,41 @@ function drawBackground(dt) {
   ctx.setLineDash([]); ctx.lineCap = 'butt';
 }
 
-function drawSoldier(x, y, color, dark, bob, scale) {
-  const s = scale || 1;
-  ctx.fillStyle = 'rgba(15,40,60,.18)';
-  ctx.beginPath(); ctx.ellipse(x, y + 13 * s, 8 * s, 3.4 * s, 0, 0, 7); ctx.fill();
-  const by = y + bob;
-  ctx.fillStyle = color;
-  rr(x - 6.5 * s, by - 2 * s, 13 * s, 14 * s, 6 * s); ctx.fill();
-  ctx.strokeStyle = dark; ctx.lineWidth = 1.6 * s; ctx.stroke();
-  ctx.beginPath(); ctx.arc(x, by - 8 * s, 6.4 * s, 0, 7);
-  ctx.fillStyle = color; ctx.fill(); ctx.stroke();
-  ctx.fillStyle = dark;
-  ctx.beginPath(); ctx.arc(x + 2 * s, by - 9 * s, 1.4 * s, 0, 7); ctx.fill();
+const BLUE=['#148fd3','#063e65'], RED=['#ed5950','#822a31'];
+function drawSoldier(x,y,colors,phase,sz){
+  const stride=Math.sin(phase)*3.1;
+  ctx.save();ctx.translate(x,y);ctx.scale(sz,sz);ctx.lineCap='round';ctx.lineJoin='round';
+  ctx.fillStyle='#0d223a24';ctx.beginPath();ctx.ellipse(0,6,4.8,1.8,0,0,7);ctx.fill();
+  const body=()=>{ctx.beginPath();ctx.moveTo(-4,-2+stride*.28);ctx.lineTo(0,-4);ctx.lineTo(4,-2-stride*.28);ctx.moveTo(0,-5);ctx.lineTo(0,1);ctx.lineTo(-3,5+stride*.55);ctx.moveTo(0,1);ctx.lineTo(3,5-stride*.55);ctx.stroke()};
+  ctx.strokeStyle=colors[1];ctx.lineWidth=2.6;body();ctx.strokeStyle=colors[0];ctx.lineWidth=1.55;body();
+  ctx.fillStyle=colors[0];ctx.strokeStyle=colors[1];ctx.lineWidth=.9;ctx.beginPath();ctx.arc(0,-8.2+(stride*.12),3.25,0,7);ctx.fill();ctx.stroke();ctx.restore();
 }
-
-/* crowd visual area grows with the actual count: a 10 always looks smaller than a 50 */
-function drawCrowd(x, y, count, color, dark, scale) {
-  const n = Math.max(1, count);
-  const dots = Math.min(n, 70);
-  const grow = Math.min(2.0, Math.sqrt(n / dots)); // >1 only when capped
-  const sc = (scale || 1) * grow;
-  for (let i = dots - 1; i >= 0; i--) {
-    const a = (i / dots) * Math.PI * 2 * 2.39996;
-    const rad = (4 + Math.sqrt(i) * 10.5) * sc;
-    const bob = Math.sin(S.runT * 11 + i * 1.7) * 2.2 * sc;
-    drawSoldier(x + Math.cos(a) * rad, y + Math.sin(a) * rad * 0.62, color, dark, bob, sc);
-  }
+// Both armies use the same monotonic size and density functions for a frame.
+// Saturated icon counts are still compared by formation area and numeric badge.
+function crowdShape(n,largest,w=W,h=H){
+  const base=Math.min(w*.175,h*.092,105),cap=Math.min(72,Math.max(1,Math.round(7+Math.sqrt(largest)*4)));
+  const ratio=Math.max(0,n)/Math.max(1,largest);
+  return {rx:n?base*Math.pow(ratio,.33):0,ry:n?base*.57*Math.pow(ratio,.33):0,icons:n?Math.min(Math.ceil(n),Math.max(1,Math.round(cap*Math.sqrt(ratio)))):0,unit:Math.min(1.45,Math.max(.65,w/420))};
+}
+function drawCrowd(x,y,n,colors,largest){
+  const f=crowdShape(n,largest);
+  if(!f.icons)return f;
+  ctx.fillStyle=colors===BLUE?'#148fd32a':'#ed59502a';ctx.beginPath();ctx.ellipse(x,y,f.rx+4,f.ry+5,0,0,7);ctx.fill();
+  const dots=[];
+  for(let i=0;i<f.icons;i++){const a=i*2.399963,r=Math.sqrt(i/f.icons);dots.push([x+Math.cos(a)*f.rx*r,y+Math.sin(a)*f.ry*r,i]);}
+  dots.sort((a,b)=>a[1]-b[1]);
+  for(const [xx,yy,i] of dots)drawSoldier(xx,yy,colors,S.runT*16+i*2.2,f.unit);
+  return f;
+}
+// Stylized game icons, not depictions of real equipment operation.
+function drawWeapon(x,y,index,size=1){
+  ctx.save();ctx.translate(x,y);ctx.scale(size,size);
+  const fill=(x,y,w,h,c)=>{ctx.fillStyle=c;rr(x,y,w,h,Math.min(3,h/2));ctx.fill()};
+  const purple=['#856dd0','#8462d1','#b583f4','#fd9591'][index],deep='#302549';
+  if(index===3){fill(-19,-6,39,12,deep);fill(-16,-4,30,8,purple);fill(13,-8,8,16,'#66345e');fill(-9,4,6,9,deep);fill(2,4,5,8,deep);}
+  else{fill(-17,-4,index===0?27:36,8,deep);fill(-11,-5,index===0?16:23,9,purple);fill(-18,-2,7,6,deep);fill(-8,3,5,7,deep);
+  if(index===1)fill(0,3,5,7,deep);if(index===2){fill(-3,2,12,8,deep);fill(11,-5,12,2,deep);fill(11,3,12,2,deep);}}
+  ctx.restore();
 }
 
 function drawBadge(x, y, count, opts) {
@@ -302,106 +236,50 @@ function drawBadge(x, y, count, opts) {
   ctx.restore();
 }
 
-function crowdRadius(count) {
-  const dots = Math.min(Math.max(1, count), 70);
-  const grow = Math.min(2.0, Math.sqrt(Math.max(1, count) / dots));
-  return (4 + Math.sqrt(Math.max(1, dots - 1)) * 10.5) * grow + 10;
-}
-
-function drawGate(row) {
-  const lx = LANE_X();
-  const gy = row.y;
-  const laneW = W * 0.22, gateH = 64, postW = 10;
-  for (let i = 0; i < 2; i++) {
-    const x = lx[i];
-    const op = row.ops[i];
-    const val = opValue(op, S.army, S.weapon);
-    const good = op.k === 'w' || val > S.army;
-    const isW = op.k === 'w';
-    const main = isW ? '#a855f7' : good ? '#22c55e' : '#ef4444';
-    const dark = isW ? '#6b21a8' : good ? '#15803d' : '#b91c1c';
-    ctx.save();
-    ctx.shadowColor = main; ctx.shadowBlur = 18;
-    ctx.fillStyle = isW ? 'rgba(168,85,247,.30)' : good ? 'rgba(34,197,94,.30)' : 'rgba(239,68,68,.30)';
-    rr(x - laneW / 2, gy - gateH / 2, laneW, gateH, 10); ctx.fill();
-    ctx.restore();
-    ctx.strokeStyle = main; ctx.lineWidth = 2.5;
-    rr(x - laneW / 2, gy - gateH / 2, laneW, gateH, 10); ctx.stroke();
-    ctx.fillStyle = dark;
-    rr(x - laneW / 2 - postW / 2, gy - gateH / 2 - 8, postW, gateH + 16, 5); ctx.fill();
-    rr(x + laneW / 2 - postW / 2, gy - gateH / 2 - 8, postW, gateH + 16, 5); ctx.fill();
-    ctx.font = "900 28px " + FONT;
-    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.lineWidth = 5; ctx.strokeStyle = dark;
-    ctx.strokeText(opLabel(op), x, gy + 2);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillText(opLabel(op), x, gy + 2);
-    ctx.textBaseline = 'alphabetic';
-    if (good) {
-      ctx.fillStyle = 'rgba(255,255,255,.85)';
-      for (let c = 0; c < 2; c++) {
-        const cy = gy + gateH / 2 + 12 + c * 12 - ((S.bgT * 60) % 24);
-        ctx.beginPath();
-        ctx.moveTo(x - 8, cy + 7); ctx.lineTo(x, cy); ctx.lineTo(x + 8, cy + 7);
-        ctx.lineTo(x + 8, cy + 11); ctx.lineTo(x, cy + 4); ctx.lineTo(x - 8, cy + 11);
-        ctx.fill();
-      }
-    }
+function drawGate(row){
+  const w=Math.min(W*.218,148),h=57,y=row.y;
+  if(y<25||y>H+40)return;
+  for(const [i,x] of LANE_X().entries()){
+    const op=row.ops[i],weapon=op.k==='w',used=weapon&&op.n<=S.weapon;
+    const dark=used?'#475569':weapon?'#6739a5':'#057354';
+    const main=used?'#cbd5e1':weapon?'#c6a4fb':'#87eed0';
+    ctx.fillStyle=dark;rr(x-w/2-4,y-h/2+1,w+8,h,11);ctx.fill();
+    ctx.fillStyle=main;rr(x-w/2,y-h/2,w,h-5,9);ctx.fill();
+    ctx.strokeStyle=dark;ctx.lineWidth=2;ctx.stroke();
+    ctx.fillStyle=dark;ctx.textAlign='center';ctx.textBaseline='middle';
+    if(weapon){drawWeapon(x,y-8,op.n,Math.min(1.05,w/70));ctx.font=`800 ${Math.min(13,w/7.1)}px ${FONT}`;ctx.fillText(opLabel(op),x,y+13,w-6);}
+    else{ctx.font=`800 ${Math.min(31,w*.44)}px ${FONT}`;ctx.fillText(opLabel(op),x,y);}
+    ctx.textBaseline='alphabetic';
   }
 }
-
-function drawEnemyRow(row) {
-  const lx = LANE_X();
-  for (let i = 0; i < 2; i++) {
-    ctx.fillStyle = 'rgba(239,68,68,.14)';
-    ctx.beginPath(); ctx.ellipse(lx[i], row.y + 8, crowdRadius(row.nums[i]) + 14, (crowdRadius(row.nums[i]) + 14) * 0.45, 0, 0, 7); ctx.fill();
-    drawCrowd(lx[i], row.y, row.nums[i], '#ef6b5e', '#7f1d1d', 0.95);
-    drawBadge(lx[i], row.y - crowdRadius(row.nums[i]) - 22, row.nums[i], { bg: 'rgba(127,29,29,.92)', border: '#fca5a5' });
-  }
+function drawGiant(x,y,e){
+  const s=Math.min(W/480,1.18),pulse=e.hit>0?'#ffdb92':'#7141ab';
+  ctx.save();ctx.translate(x,y);ctx.scale(s,s);
+  ctx.fillStyle='#39245c';ctx.beginPath();ctx.ellipse(0,17,30,9,0,0,7);ctx.fill();
+  ctx.fillStyle=pulse;ctx.strokeStyle='#382454';ctx.lineWidth=3;rr(-22,-18,44,38,12);ctx.fill();ctx.stroke();
+  for(const x of [-25,25]){ctx.fillStyle=pulse;ctx.beginPath();ctx.ellipse(x,2,8,15,0,0,7);ctx.fill();ctx.stroke();}
+  ctx.fillStyle='#a579ed';rr(-16,-32,32,25,9);ctx.fill();ctx.stroke();
+  ctx.fillStyle='#fdedab';ctx.fillRect(-10,-23,7,4);ctx.fillRect(3,-23,7,4);
+  ctx.fillStyle='#39245c';rr(-53,-69,106,31,7);ctx.fill();
+  ctx.fillStyle='#ffad65';rr(-46,-49,92*(e.giant/e.maxHP),6,3);ctx.fill();
+  ctx.fillStyle='#fff';ctx.font='800 13px '+FONT;ctx.textAlign='center';ctx.fillText('GIGANTE · '+e.giant+' PV',0,-54,94);ctx.restore();
 }
-
-function drawWave(row) {
-  const x = CENTER_X();
-  const rad = crowdRadius(row.n);
-  // marching aura
-  ctx.fillStyle = 'rgba(239,68,68,.16)';
-  ctx.beginPath(); ctx.ellipse(x, row.y + 8, rad + 16, (rad + 16) * 0.45, 0, 0, 7); ctx.fill();
-  drawCrowd(x, row.y, row.n, '#dc2626', '#7f1d1d', 1.05);
-  drawBadge(x, row.y - rad - 24, row.n, { bg: 'rgba(127,29,29,.92)', border: '#fca5a5' });
-  // "¡OLEADA!" tag
-  ctx.font = "800 14px " + FONT; ctx.textAlign = 'center';
-  ctx.fillStyle = '#b91c1c';
-  ctx.fillText('¡OLEADA!', x, row.y - rad - 48);
+function drawCenter(e,largest){
+  if(!e)return;
+  const f=drawCrowd(CENTER_X(),e.y,e.n,RED,largest);
+  if(e.n>0)drawBadge(CENTER_X(),Math.max(96,e.y-f.ry-21),e.n,{bg:'#842f39',border:'#ffc5ae'});
+  if(e.giant>0)drawGiant(CENTER_X(),e.y+Math.max(66,f.ry+52),e);
 }
-
-function drawBoss() {
-  const b = S.boss;
-  const shown = S.clash ? S.clash.bShown : b.n;
-  const rad = crowdRadius(shown) * 1.15;
-  ctx.fillStyle = 'rgba(185,28,28,.16)';
-  ctx.beginPath(); ctx.ellipse(W / 2, b.y + 10, rad + 22, (rad + 22) * 0.5, 0, 0, 7); ctx.fill();
-  drawCrowd(W / 2, b.y, shown, '#dc2626', '#7f1d1d', 1.15);
-  const cx = W / 2, cy = b.y - rad - 40;
-  ctx.fillStyle = '#fbbf24';
-  ctx.beginPath();
-  ctx.moveTo(cx - 16, cy + 8); ctx.lineTo(cx - 16, cy - 4); ctx.lineTo(cx - 8, cy + 2);
-  ctx.lineTo(cx, cy - 9); ctx.lineTo(cx + 8, cy + 2); ctx.lineTo(cx + 16, cy - 4); ctx.lineTo(cx + 16, cy + 8);
-  ctx.closePath(); ctx.fill();
-  ctx.strokeStyle = '#b45309'; ctx.lineWidth = 1.5; ctx.stroke();
-  drawBadge(cx, b.y - rad - 16, shown, { bg: 'rgba(120,20,20,.95)', border: '#fbbf24', fg: '#fde68a' });
-  if (!S.clash) {
-    ctx.font = "900 20px " + FONT; ctx.textAlign = 'center';
-    ctx.lineWidth = 4; ctx.strokeStyle = '#7f1d1d';
-    ctx.strokeText('👑 EJÉRCITO CENTRAL', W / 2, b.y - rad - 60);
-    ctx.fillStyle = '#fde68a';
-    ctx.fillText('👑 EJÉRCITO CENTRAL', W / 2, b.y - rad - 60);
-  }
+function drawShot(sh){
+  const p=1-sh.t/sh.dur, x=sh.x+(CENTER_X()-sh.x)*p, y=sh.y+(sh.ty-sh.y)*p;
+  const dx=CENTER_X()-sh.x,dy=sh.ty-sh.y,m=Math.hypot(dx,dy)||1,q=sh.weapon===3?18:10;
+  ctx.strokeStyle=WEAPONS[sh.weapon].color;ctx.lineWidth=sh.weapon===3?5:2.6;ctx.lineCap='round';ctx.beginPath();ctx.moveTo(x-dx*q/m,y-dy*q/m);ctx.lineTo(x,y);ctx.stroke();
 }
 
 function drawProgress() {
   if (S.mode !== 'playing' && S.mode !== 'bosswalk' && S.mode !== 'bossfight') return;
-  const w = Math.min(W * 0.42, 240), x = W / 2 - w / 2, y = 54;
-  const p = S.mode === 'playing' ? S.rowIndex / S.rowsTotal : 1;
+  const w = Math.min(W * 0.42, 240), x = W / 2 - w / 2, y = 64;
+  const p = S.mode === 'playing' ? S.passed / S.rowsTotal : 1;
   ctx.fillStyle = 'rgba(10,25,45,.35)'; rr(x, y, w, 12, 6); ctx.fill();
   ctx.fillStyle = '#ffd166'; rr(x + 2, y + 2, Math.max(8, (w - 4) * p), 8, 4); ctx.fill();
   ctx.font = '16px ' + FONT; ctx.textAlign = 'left';
@@ -439,155 +317,92 @@ function drawSpeedLines() {
 }
 
 /* ---------- update ---------- */
-let lastT = 0, spawnTimer = 0, tickTimer = 0;
+let lastT = 0, spawnTimer = 0;
 
-function update(dt) {
-  S.runT += dt; S.bgT += dt;
-  if (S.banner) { S.banner.t += dt; if (S.banner.t > 1.2) S.banner = null; }
-
-  if (S.mode !== 'playing' && S.mode !== 'bosswalk' && S.mode !== 'bossfight') { updateFx(dt); return; }
-  S.scroll += S.speed * dt;
-
-  if (S.mode === 'playing' && S.rowIndex < S.rowsTotal && (!S.banner || S.banner.t > 0.55)) {
-    spawnTimer -= dt;
-    if (spawnTimer <= 0) {
-      S.rows.push(genRow(S.army, S.level, S.rowIndex, S.weapon, S.speed, S.rowsTotal));
-      S.rowIndex++;
-      spawnTimer = 0.9; // longer sequences, a bit denser
+function centerFight(dt,e,fromCenter){
+  e.hit=Math.max(0,(e.hit||0)-dt);
+  S.shootT-=dt;
+  const w=WEAPONS[S.weapon],playerY=PLAYER_Y();
+  if((e.n>0||e.giant>0)&&e.y<=playerY&&S.shootT<=0){
+    const giant=e.giant>0;
+    S.shots.push({x:S.px,y:playerY-17,ty:giant?Math.min(playerY-19,e.y+Math.max(66,crowdShape(e.n,Math.max(S.army,e.n)).ry+52)):e.y,t:.15,dur:.15,weapon:S.weapon,target:e,giant,power:fromCenter?w.power:Math.max(1,Math.ceil(w.power*.55))});
+    S.shootT=w.interval*(fromCenter?.82:1.24);
+    if(S.weapon!==2||Math.random()<.33)sfx.shoot();
+  }
+  for(const sh of S.shots){
+    sh.t-=dt;if(sh.t>0||sh.target!==e)continue;
+    if(sh.giant&&e.giant){
+      e.giant=Math.max(0,e.giant-sh.power);e.hit=.085;
+      if(!e.giant){S.army+=6;floatText('GIGANTE VENCIDO · +6',W/2,playerY-132,'#6b21a8',true);burst(W/2,sh.ty,'#c49af6',16);}
+    }else if(e.n>0){
+      e.n=Math.max(0,e.n-sh.power);
+      if(!e.n&&S.mode==='playing')burst(W/2,e.y,'#fb9d83',12);
     }
   }
-
-  // movement: army follows finger / cursor, keyboard nudges
-  const KS = 520;
-  if (S.keys.left) { S.px -= KS * dt; S.pointerX = null; }
-  if (S.keys.right) { S.px += KS * dt; S.pointerX = null; }
-  if (S.pointerX != null) S.px += (clampX(S.pointerX) - S.px) * Math.min(1, dt * 16);
-  S.px = clampX(S.px);
-
-  const py = PLAYER_Y();
-  const inCenter = Math.abs(S.px - CENTER_X()) <= CENTER_ZONE();
-
-  // scroll + resolve rows
-  for (const row of S.rows) {
-    row.y += S.speed * dt;
-
-    // center wave: auto-fight while the player holds the center
-    if (row.type === 'wave' && !row.resolved && inCenter && row.y > KILL_RANGE_TOP() && row.y < py && row.n > 0) {
-      const kill = Math.min(row.n, KILL_RATE[S.weapon] * dt);
-      row.n -= kill;
-      S.shootT -= dt;
-      if (S.shootT <= 0) { sfx.shoot(); S.shootT = 0.12; }
-      if (Math.random() < dt * 22) {
-        S.particles.push({ x: CENTER_X() + rand(-30, 30), y: row.y + rand(-14, 14), vx: rand(-40, 40), vy: rand(-60, 20), t: 0, r: rand(2, 4), color: '#fbbf24' });
-      }
-      if (row.n <= 0.49) {
-        row.n = 0; row.resolved = true;
-        sfx.good(); burst(CENTER_X(), row.y, '#fbbf24', 16);
-        floatText('¡OLEADA CAÍDA!', CENTER_X(), row.y - 60, '#b45309', true);
-      }
-    }
-
-    if (!row.resolved && row.y >= py) {
-      row.resolved = true;
-      if (row.type === 'wave') {
-        const n = Math.round(row.n);
-        if (n > 0) {
-          // the wave hits your army for whatever it has left
-          if (n >= S.army) {
-            S.army = 0; S.shake = 18; sfx.lose();
-            burst(CENTER_X(), py - 40, '#ef4444', 32);
-            return gameOver('La oleada de ' + n + ' te aplastó en el nivel ' + S.level);
-          }
-          S.army -= n; S.shake = 11; sfx.hit(); S.badgePulse = 1;
-          S.flash = 0.3; S.flashColor = 'rgba(239,68,68,';
-          floatText('-' + n, CENTER_X(), py - 110, '#b91c1c', true);
-          burst(CENTER_X(), py - 40, '#ef4444', 20);
+  S.shots=S.shots.filter(sh=>sh.t>0);
+}
+function nextWave(e){
+  const stage=e.stage+1;
+  const hp=stage===1||stage%3===0?24+Math.min(S.level-1,35):0;
+  return {stage,y:H*.22,n:18+Math.min(S.level-1,30)+stage*5,giant:hp,maxHP:hp,hit:0};
+}
+function update(dt){
+  S.runT+=dt;S.bgT+=dt;
+  if(S.banner){S.banner.t+=dt;if(S.banner.t>1.05)S.banner=null;}
+  if(!['playing','bosswalk','bossfight'].includes(S.mode)){updateFx(dt);return;}
+  S.scroll+=S.speed*dt;
+  if(S.keys.left){S.px-=520*dt;S.pointerX=null;}
+  if(S.keys.right){S.px+=520*dt;S.pointerX=null;}
+  if(S.pointerX!=null)S.px+=(clampX(S.pointerX)-S.px)*Math.min(1,dt*17);
+  S.px=clampX(S.px);
+  const py=PLAYER_Y(),center=Math.abs(S.px-W/2)<=CENTER_ZONE();
+  if(S.mode==='playing'){
+    spawnTimer-=dt;
+    if(spawnTimer<=0&&S.rowIndex<S.rowsTotal){S.rows.push({...S.plan[S.rowIndex++],y:-45});spawnTimer+=1.10;}
+    for(const row of S.rows){
+      row.y+=S.speed*dt;
+      if(!row.resolved&&row.y>=py){
+        row.resolved=true;S.passed++;
+        if(!center){
+          const op=row.ops[S.px<W/2?0:1];
+          if(op.k==='w'&&op.n>S.weapon){S.weapon=op.n;showWeapon();sfx.powerup();floatText(WEAPONS[S.weapon].short,W/2,py-91,'#572dac',true);burst(S.px,py-25,'#9d72e7',16);}
+          if(op.k!=='w'){const old=S.army;S.army=opValue(op,old);S.badgePulse=1;sfx.good();floatText('+'+(S.army-old),S.px,py-89,'#13634c',false);}
         }
-      } else if (row.type === 'gate') {
-        // gate lanes: left / right; center = no gate
-        if (!inCenter) {
-          const lane = S.px < W / 2 ? 0 : 1;
-          const op = row.ops[lane];
-          if (op.k === 'w') {
-            S.weapon = Math.min(5, S.weapon + 1);
-            $('wpn').textContent = S.weapon;
-            sfx.powerup(); S.badgePulse = 1;
-            S.flash = 0.35; S.flashColor = 'rgba(168,85,247,';
-            floatText('¡ARMA MEJORADA!', S.px, py - 110, '#6b21a8', true);
-            burst(S.px, py - 40, '#a855f7', 20);
-          } else {
-            const before = S.army;
-            S.army = opValue(op, S.army, S.weapon);
-            const diff = S.army - before;
-            S.badgePulse = 1;
-            S.flash = 0.35; S.flashColor = diff > 0 ? 'rgba(34,197,94,' : diff < 0 ? 'rgba(239,68,68,' : 'rgba(255,255,255,';
-            if (diff > 0) { sfx.good(); floatText('+' + diff, S.px, py - 110, '#15803d', true); burst(S.px, py - 40, '#22c55e', 18); }
-            else if (diff < 0) { sfx.bad(); floatText(String(diff), S.px, py - 110, '#b91c1c', true); burst(S.px, py - 40, '#ef4444'); S.shake = 9; }
-            else floatText(opLabel(op), S.px, py - 110, '#334155');
-          }
-        }
-      } else {
-        const lane = S.px < W / 2 ? 0 : 1;
-        const n = row.nums[lane];
-        if (n >= S.army) {
-          S.army = 0; S.shake = 18; sfx.lose();
-          burst(S.px, py - 40, '#ef4444', 32);
-          return gameOver('El escuadrón de ' + n + ' te aplastó en el nivel ' + S.level);
-        }
-        S.army -= n; S.shake = 11; sfx.hit(); S.badgePulse = 1;
-        S.flash = 0.3; S.flashColor = 'rgba(239,68,68,';
-        floatText('-' + n, S.px, py - 110, '#b91c1c', true);
-        burst(S.px, py - 40, '#ef4444', 20);
       }
     }
-  }
-  S.rows = S.rows.filter(r => r.y < H + 160);
-
-  // boss phase
-  if (S.mode === 'playing' && S.rowIndex >= S.rowsTotal && S.rows.length === 0) {
-    S.mode = 'bosswalk';
-    S.boss = { y: -160, n: S.bossNum, engaged: false };
-    S.banner = { t: 0, txt: '¡JEFE FINAL!' };
-  }
-  if (S.mode === 'bosswalk' && S.boss) {
-    S.boss.y += S.speed * 0.85 * dt;
-    if (!S.boss.engaged && S.boss.y >= py) {
-      S.boss.engaged = true;
-      S.mode = 'bossfight';
-      const wins = S.army > S.boss.n;
-      S.clash = { t: 0, dur: 1.15, a0: S.army, b0: S.boss.n, wins, aShown: S.army, bShown: S.boss.n };
-      S.shake = 12;
+    S.rows=S.rows.filter(r=>!r.resolved);
+    const e=S.center;
+    e.y+=Math.min(S.speed*.25,H*.115)*dt;
+    centerFight(dt,e,center);
+    if(!e.n&&!e.giant){
+      S.center=nextWave(e);
+    }else if(e.y>=py-21){
+      const loss=e.n+Math.ceil(e.giant/2);S.army=Math.max(0,S.army-loss);
+      if(!S.army){sfx.lose();return gameOver('El ejército central alcanzó a tu equipo.');}
+      if(loss){sfx.hit();floatText('-'+loss,S.px,py-88,'#a82b43',false);}
+      S.center=nextWave(e);
     }
-  }
-  if (S.mode === 'bossfight' && S.clash) {
-    const c = S.clash;
-    c.t += dt;
-    const p = Math.min(1, c.t / c.dur);
-    if (c.wins) {
-      c.bShown = Math.round(c.b0 * (1 - p));
-      c.aShown = Math.round(c.a0 - c.b0 * p);
-    } else {
-      c.aShown = Math.round(c.a0 * (1 - p));
-      c.bShown = Math.round(c.b0 - c.a0 * p);
+    $('bossn').textContent=S.center.n;
+    if(S.passed>=S.rowsTotal){
+      S.mode='bosswalk';S.center=null;S.shots=[];
+      S.boss={y:H*.26,n:S.bossNum,n0:S.bossNum,giant:0};S.banner={t:0,txt:'EJÉRCITO FINAL'};
+      S.pointerX=W/2;
     }
-    $('bossn').textContent = Math.max(0, c.bShown);
-    tickTimer -= dt;
-    if (tickTimer <= 0) { sfx.tick(); tickTimer = 0.09; }
-    if (Math.random() < 0.5) burst(W / 2 + rand(-70, 70), py - rand(10, 70), Math.random() < 0.5 ? '#dc2626' : '#4ecdc4', 4);
-    S.shake = Math.max(S.shake, 4);
-    if (p >= 1) {
-      S.army = Math.max(0, c.aShown); S.boss.n = Math.max(0, c.bShown);
-      if (c.wins) {
-        S.shake = 16; sfx.win();
-        burst(W / 2, py - 60, '#ffd166', 42);
-        return victory();
-      }
-      S.shake = 20; sfx.lose();
-      burst(W / 2, py - 60, '#ef4444', 42);
-      return gameOver('El ejército central de ' + c.b0 + ' era mayor que el tuyo (' + c.a0 + ')');
+  } else if(S.mode==='bosswalk'){
+    const b=S.boss;b.y+=Math.min(S.speed*.25,H*.19)*dt;
+    centerFight(dt,b,center);$('bossn').textContent=b.n;
+    if(b.y>=py-Math.max(97,Math.min(W*.175,H*.092,105)*1.14+14)||!b.n){
+      S.mode='bossfight';S.shots=[];
+      S.clash={t:0,a0:S.army,b0:b.n,aShown:S.army,bShown:b.n,wins:S.army>b.n};
     }
+  } else {
+    const c=S.clash;c.t+=dt;
+    const p=Math.min(1,c.t/1.3),loss=Math.floor(Math.min(c.a0,c.b0)*p);
+    c.aShown=c.a0-loss;c.bShown=c.b0-loss;$('bossn').textContent=c.bShown;
+    if(p===1){S.army=c.aShown;S.boss.n=c.bShown;
+      if(c.wins){sfx.win();return victory();}
+      sfx.lose();return gameOver('Te faltaron unidades frente al ejército final.');}
   }
-
   updateFx(dt);
 }
 
@@ -609,33 +424,17 @@ function render(dt) {
   drawBackground(dt);
   drawSpeedLines();
 
-  for (const row of S.rows) {
-    if (row.type === 'gate') drawGate(row);
-    else if (row.type === 'wave') drawWave(row);
-    else drawEnemyRow(row);
-  }
-  if (S.boss && (S.mode === 'bosswalk' || S.mode === 'bossfight')) drawBoss();
-
-  // center zone hint while a wave is on track
-  if ((S.mode === 'playing') && S.rows.some(r => r.type === 'wave' && !r.resolved && r.y > -40 && r.y < PLAYER_Y())) {
-    ctx.strokeStyle = 'rgba(220,38,38,.35)'; ctx.lineWidth = 3;
-    ctx.setLineDash([8, 10]);
-    rr(CENTER_X() - CENTER_ZONE(), PLAYER_Y() - 120, CENTER_ZONE() * 2, 130, 14); ctx.stroke();
-    ctx.setLineDash([]);
-  }
-
-  // player army
-  if (S.mode === 'playing' || S.mode === 'bosswalk' || S.mode === 'bossfight') {
-    const shown = S.clash ? S.clash.aShown : S.army;
-    const rad = crowdRadius(shown);
-    ctx.fillStyle = 'rgba(78,205,196,.18)';
-    ctx.beginPath(); ctx.ellipse(S.px, PLAYER_Y() - 8, rad + 16, (rad + 16) * 0.4, 0, 0, 7); ctx.fill();
-    drawCrowd(S.px, PLAYER_Y() - 20, shown, '#4ecdc4', '#0f5f59', 1);
-    drawBadge(S.px, PLAYER_Y() - 20 - rad - 24, shown, { bg: 'rgba(10,45,50,.88)', border: '#5eead4', own: true });
-  }
-  if (S.mode === 'menu') {
-    drawCrowd(W / 2, PLAYER_Y() - 10, 14, '#4ecdc4', '#0f5f59', 1);
-  }
+  const live=['playing','bosswalk','bossfight'].includes(S.mode);
+  if(live){
+    const e=S.mode==='playing'?S.center:S.boss;
+    const own=S.clash?S.clash.aShown:S.army,enemy=S.clash?S.clash.bShown:e.n;
+    const largest=Math.max(1,own,enemy);
+    drawCenter({...e,n:enemy},largest);
+    for(const row of S.rows)drawGate(row);
+    for(const sh of S.shots)drawShot(sh);
+    const px=S.px,y=PLAYER_Y(),f=drawCrowd(px,y,own,BLUE,largest);
+    if(own){drawWeapon(px,y-13,S.weapon,1.35);drawBadge(px,Math.min(H-22,y+f.ry+25),own,{bg:'#09547b',border:'#b9f2ff',own:true});}
+  }else if(S.mode==='menu')drawCrowd(W/2,PLAYER_Y()-10,22,BLUE,22);
 
   for (const p of S.particles) {
     ctx.globalAlpha = 1 - p.t / 0.7;
@@ -758,12 +557,5 @@ $('btn-next').addEventListener('click', () => { S.confetti = []; startLevel(S.le
 $('btn-share1').addEventListener('click', doShare);
 $('btn-share2').addEventListener('click', doShare);
 
-/* debug hook: exposes internals only with ?debug in the URL (used by the balance bot) */
-if (typeof location !== 'undefined' && location.search.indexOf('debug') >= 0) {
-  window.__G = { S, KILL_RATE, LANE_X, CENTER_X, CENTER_ZONE, PLAYER_Y, KILL_RANGE_TOP, opValue };
-}
-
-/* simulation hook (used by the balance bot in node; harmless in the browser) */
-if (typeof module !== 'undefined' && module.exports) {
-  module.exports = { S, genRow, genGatePair, opValue, opLabel, bossNumber, startLevel, update, KILL_RATE, LANE_X, CENTER_X, CENTER_ZONE, PLAYER_Y, KILL_RANGE_TOP };
-}
+/* Headless balance tests import the same update code as the browser. */
+if(typeof module!=='undefined'&&module.exports)module.exports={S,gatePlan,bossNumber,crowdShape,startLevel,update,opValue,LANE_X,PLAYER_Y,WEAPONS};

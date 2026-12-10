@@ -22,3 +22,9 @@ h1.win-title{background:linear-gradient(180deg,#fff6b7,#f6d365,#ffa751);-webkit-
 #hud-weapon{color:#6b21a8}
 #hud-best{color:#5b7a96}
 #hud-boss{color:#b45309;font-size:clamp(15px,4.4vw,19px)}
+
+#hud{font-size:clamp(11px,3.23vw,16px)}
+#hud .hud-group{gap:5px}
+#hud .hud-group>div{padding:5px 8px;white-space:nowrap}
+#hud-boss{font-size:inherit}
+@media(max-width:345px){#hud-best{display:none}}

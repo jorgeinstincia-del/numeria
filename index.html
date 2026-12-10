@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-<meta name="description" content="Numeria: el juego del ejército matemático. Suma, multiplica, derrota oleadas y aplasta al jefe final.">
+<meta name="description" content="Numeria: el juego del ejército matemático. Suma, multiplica, mejora tu equipo y derrota al ejército central.">
 <meta property="og:title" content="Numeria - El juego del ejército matemático">
 <meta property="og:description" content="Desliza el dedo, elige las mejores puertas y haz crecer tu ejército para derrotar al jefe de cada nivel.">
 <meta property="og:type" content="website">
@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Baloo+2:wght@600;800&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 <canvas id="game"></canvas>
@@ -20,10 +20,10 @@
 <div id="hud" class="hidden">
   <div class="hud-group hud-left">
     <div id="hud-level">Nivel <span id="lvl">1</span></div>
-    <div id="hud-weapon">⚔️ <span id="wpn">1</span></div>
+    <div id="hud-weapon"><span id="wpn">Bláster</span></div>
   </div>
   <div class="hud-group hud-right">
-    <div id="hud-boss">👑 <span id="bossn">140</span></div>
+    <div id="hud-boss">Rivales <span id="bossn">18</span></div>
     <div id="hud-best">Mejor: <span id="best">1</span></div>
   </div>
 </div>
@@ -32,10 +32,10 @@
   <h1>NUMERIA</h1>
   <p class="tagline">El juego del ejército matemático</p>
   <ul class="howto">
-    <li>👆 Desliza el dedo: tu ejército sigue tu dedo</li>
-    <li>⚔️ El enemigo avanza por el centro: ponte en medio para combatirlo</li>
-    <li>➕✖️ Las puertas laterales suman, multiplican o mejoran tu arma</li>
-    <li>👑 Al final te espera el ejército central</li>
+    <li>👆 Desliza para elegir la puerta izquierda o derecha.</li>
+    <li>➕ Elige soldados, un ×2 o una mejora de arma.</li>
+    <li>🎯 Tu equipo dispara al centro. Desde el centro dispara más rápido.</li>
+    <li>👾 Si aparece un gigante, cada impacto reduce su barra de vida.</li>
   </ul>
   <button id="btn-start" class="btn-big">JUGAR</button>
   <button id="btn-reset" class="btn-ghost hidden">EMPEZAR DESDE EL NIVEL 1</button>
@@ -57,6 +57,6 @@
   <button id="btn-share2" class="btn-ghost">📤 COMPARTIR</button>
 </div>
 
-<script src="game.js"></script>
+<script src="game.js?v=4"></script>
 </body>
 </html>
